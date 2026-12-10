@@ -1,29 +1,104 @@
-# Sigma Detection Rules
+# A Sigma rule without a documented noise profile is a future disabled rule, and the lifecycle is predictable enough to call the week
 
-A Sigma rule without a documented false-positive profile is a future disabled rule -- I have watched that lifecycle play out dozens of times, and it is predictable enough to call the week it happens. The rule fires fifty times a day, the shift lead mutes it, a junior analyst deletes it in a cleanup pass, and nobody notices until the technique it watched ships in the next real intrusion. This collection exists because the gap between reference rule sets and deployable ones is where SOC detection work actually lives, and because that gap is filled almost entirely by noise documentation that nobody writes down.
+The lifecycle plays out the same way every time: the rule fires fifty times a day, the shift lead mutes it, a junior analyst deletes it in a cleanup pass, and nobody notices until the technique it watched ships in the next real intrusion. Sigma itself is only a language -- YAML with a defined field schema and a backend translation pipeline -- and the gap between reference rule sets (thousands of rules, lab-clean) and deployable ones (dozens of rules, estate-proven) is filled almost entirely by noise documentation that nobody writes down.
 
-## Tuning is a survival problem, not a precision problem
+This collection exists for that gap. The rules here ship with the three things production rules need and public ones never carry: observed noise sources, safe exclusions, and -- the category that gets people hurt -- exclusions that look safe but are not.
 
-The industry frames rule tuning as improving precision. Operationally it is about survival: a rule that cannot survive the first week of an estate's real traffic is not a rule, it is a wish. Every rule here carries three documented things -- the noise sources observed in real environments, the exclusions that are safe, and the exclusions that look safe but are not. That third category is the one that gets people hurt. The classic mistake is excluding a parent process to kill noise and silently blinding the rule to the technique being delivered through exactly that parent: exclude the software-update service as a parent, and you have excluded the delivery mechanism attackers abuse most. The second-order meaning is that every exclusion is a policy decision about what you will not see, and it deserves the same documentation rigor as the rule itself. An undocumented exclusion is not a tuning choice; it is a blind spot with plausible deniability.
+## The rule format is a contract; most rules break it silently
 
-There is also a lifecycle argument the industry ignores: rules decay. Infrastructure changes, agents upgrade, applications shift their process trees, and a rule that was correctly tuned last year accumulates noise or blindness this year without anything visibly breaking. The tuning notes here are therefore living documents, revisited on the same cadence as the rules they describe, because a stale noise profile is worse than none -- it carries the authority of documentation with the accuracy of rumor.
+A Sigma rule states its logsource, its detection logic, and its field names. When any of the three is wrong for your environment, the rule produces zero matches and zero errors forever, which looks exactly like a quiet network. Here is a rule from this collection with the production-grade shape, including the tuning notes that make it deployable:
 
-## PowerShell detection earns its noise budget selectively
+```yaml
+title: Kerberoasting Activity via RC4 Service Ticket Requests
+id: 502fecb4-4d7e-4a3e-91d4-b4a3d7f2e1c0
+status: stable
+logsource:
+```
+product: windows
+service: security
+```
+detection:
+```
+selection:
+```
+EventID: 4769
+TicketEncryptionType: '0x17'
+```
+filter_admin:
+```
+ServiceName|startswith: 'krbtgt'
+TicketEncryptionType: '0x17'   # normal TGT-ish traffic pattern
+```
+filter_legacy:
+```
+ServiceName|endswith: '$'
+```
+condition: selection and not 1 of filter_*
+```
+falsepositives:
+```
+- legacy RC4 service accounts; enumerate before deploying
+- break-glass accounts with DES/RC4-only etypes
+```
+level: medium
+---
+# TUNING NOTE (field-observed):
+# - Do NOT filter by ServiceName in general. The RC4 etype in a TGS
+#   request is normal on estates with legacy service accounts; the
+#   anomaly that carries signal is VOLUME from one SourceWorkstation.
+# - Pair this rule with a 4769 count-per-source analytic (threshold
+#   tuned to estate size; ~20 TGS in 10 min from one host is the floor
+#   signal in a 10k-user domain).
+```
 
-PowerShell detection has a bad reputation because early rules fired on everything, and the correction went too far -- many teams downscore the entire channel and lose the patterns that carry real signal. The rules here target scriptblock patterns with demonstrated intrusion value and deliberately skip the downscored noise, and the tuning notes say which is which. The honest arithmetic: the alert budget of any SOC is finite, and a pattern that fires daily on admin activity is spending budget that a weekly-firing high-fidelity pattern needs. Detection engineering is portfolio management under an alert budget, and rules that ignore their budget cost get disabled by someone else, on someone else's schedule, without your tuning notes attached.
+The lesson inside that tuning note: when a behavior is legitimate in your estate, the detection must anchor on the attribute the adversary cannot make legitimate -- the request volume and the requestor, not the encryption type alone. Rules that anchor on the wrong attribute survive in the lab and fail in the field, and they fail in the worst direction: they either drown you or go quiet. Delivery therefore includes a one-liner that proves the rule's field assumptions against live data before the rule ships:
 
-## Authentication rules must survive legacy accounts
+```spl
+index=wineventlog EventCode=4769
+| stats count by TicketEncryptionType, ServiceName
+| where TicketEncryptionType="0x17"
+| top limit=20 ServiceName
+```
 
-Spraying, roasting, and relay detection all die the same death: the rule is written against clean-house assumptions, then lands in an estate with a decade of legacy service accounts using RC4 etypes, shared credentials, and scripts that authenticate in patterns no human would. The authentication rules here ship with the baseline exclusions that make them deployable in exactly those estates, and the notes distinguish the legacy behavior you must tolerate from the legacy behavior you must flag for remediation. The second-order point is that kerberoasting detection in particular is an etype story: when RC4 is legitimate in your environment, the anomaly is not the encryption type, it is the request volume and the requestor. Rules that anchor on the wrong attribute survive in the lab and fail in the field.
+If that query returns the estate's legitimate RC4 service-account population, the rule's filter list gets built from it in the same session -- tuning against measured noise instead of assumed noise is the difference between a rule that deploys and a rule that dies in week one.
+
+## Exclusions are policy decisions about what you will not see
+
+The most dangerous line in any Sigma rule is a filter added to kill noise. The classic mistake: exclude a parent process to silence daily firings, and silently blind the rule to the technique being delivered through exactly that parent. Excluding `explorer.exe` as a parent for script-host spawns kills the noise of admin one-liners -- and also kills the signature of every delivery chain that runs the payload under the user's shell, which is where most of them run. How would you ever notice? Nothing errors. The rule just stops seeing one class of attack, and nobody removed it.
+
+The discipline here is that every exclusion carries a written justification in three parts: what it excludes, what the exclusion could hide, and why that residual risk is accepted. An undocumented exclusion is not a tuning choice; it is a blind spot with plausible deniability. There is also a lifecycle argument: rules decay as the estate changes -- infrastructure shifts, applications change their process trees, agents upgrade -- and a rule that was correctly tuned last year accumulates noise or blindness this year without anything visibly breaking. Tuning notes are therefore living documents on the same review cadence as the rules they describe, because a stale noise profile is worse than none: it carries the authority of documentation with the accuracy of rumor.
 
 ## Logsource correctness is the silent killer
 
-The most common defect in a Sigma rule is not logic -- it is logsource mapping. A rule written against the wrong channel or the wrong category produces zero matches and zero errors, and it looks like a quiet environment forever. Every rule here states its expected event IDs and field names against the actual channel, and the collection treats pipeline verification as part of rule delivery: if the backend translation or the onboarding drops the fields the rule needs, the rule is broken regardless of how correct its YAML is. The second-order meaning is that detection is a chain -- log generation, collection, parsing, translation, rule -- and a defect at any link is indistinguishable from a quiet network. Nobody audits a rule that never fires. That is precisely why the ones that never fire need auditing most.
+The most common defect in a Sigma rule is not logic -- it is logsource mapping. A rule written against the wrong channel or the wrong category produces zero matches and zero errors, and looks like a quiet environment forever. The failure chains are unglamorous: the SIEM's Windows event collection channel name differs between the local `Security` and the forwarded `WindowsEvent` sourcetype; the backend translator drops a field modifier (`|startswith`, `|endswith`, `|re`) that the target query language does not support natively; the field extraction never ran because the onboarding predates the rule.
 
-## Persistence rules ranked by reality, not by reference lists
+Every rule here states its expected event IDs and field names against the actual channel, and the collection treats pipeline verification as part of rule delivery. A deployment story: a client onboarded forty rules from a public collection in a week and reported excellent quietness -- the conversion layer had mapped every `process_creation` category to a sourcetype whose events arrived without `CommandLine` extracted, so every rule was syntactically perfect and structurally dead. Detection is a chain -- log generation, collection, parsing, translation, rule -- and a defect at any link is indistinguishable from a quiet network. Nobody audits a rule that never fires; that is precisely why the ones that never fire need auditing most.
 
-The persistence coverage here is ranked by how often a location appears in real incident chains versus how often it appears in reference enumerations. The two rankings diverge sharply: the classic autorun keys dominate reference lists, while the techniques that actually recur in intrusions are the boring ones -- scheduled tasks with odd triggers, WMI subscriptions, service image paths with unquoted spaces. Ranking by field frequency is a forcing function against the reference-list bias that fills many public collections with rules for techniques that are documented everywhere and used nowhere. Detection effort should follow attacker frequency, not documentation frequency.
+## PowerShell detection earns its noise budget selectively
 
-The ranking also carries a maintenance message: a collection ranked by observed frequency tells you what to re-validate first when telemetry changes. The high-frequency locations are the ones whose noise profiles shift when the estate shifts -- a new deployment mechanism, a new admin tool -- and they are the rules most likely to be quietly wrong after any infrastructure change. Low-frequency rules decay slowly and can wait for annual review; high-frequency rules need eyes after every change window. A flat rule collection hides that prioritization entirely, and untriaged post-change breakage is one of the quietest ways a detection program loses coverage without anyone noticing.
+PowerShell detection has a bad reputation because early rules fired on everything, and the correction went too far -- many teams downscore the entire channel and lose the patterns with real signal. The rules here target scriptblock patterns (4104) with demonstrated intrusion value -- encoded payload scaffolds, `DownloadString`/`DownloadFile` patterns paired with script-host parents, AMSI tampering strings -- and deliberately skip the downscored noise, with the tuning notes saying which is which. Detection engineering is portfolio management under a finite alert budget, and rules that ignore their budget get disabled by someone else, on someone else's schedule, without your tuning notes attached.
+
+## Persistence coverage ranked by intrusion reality, not by reference lists
+
+The persistence rules here are ranked by how often a location appears in real incident chains versus how often it appears in reference enumerations, and the two rankings diverge sharply:
+
+| Persistence location | Reference-list frequency | Intrusion-chain frequency | Detection notes |
+|---|---|---|---|
+| Run/RunOnce keys (`HKCU\...\Run`) | very high | medium | noisy on developer estates |
+| Scheduled tasks with odd triggers | medium | high | 4698 + creator/trigger analytics |
+| WMI event subscriptions | medium | high | Sysmon EID 19/20/21, near-zero legit noise |
+| Service ImagePath unquoted + spaces | high | medium-high | EID 7045 + path parse |
+| New local admin group membership | low | high | 4732, instant signal, trivial rule |
+| DLL search-order hijack staging | low | medium | needs Sysmon EID 7 image-load context |
+
+The classic autorun keys dominate reference lists, while the techniques that actually recur are the boring ones -- tasks with odd triggers, WMI subscriptions, service image paths. Ranking by field frequency is a forcing function against reference-list bias, and it also dictates maintenance priority: high-frequency locations are the ones whose noise profiles shift when the estate shifts -- a new deployment mechanism, a new admin tool -- and they are the rules most likely to be quietly wrong after any change window. Low-frequency rules decay slowly and can wait for annual review; high-frequency rules need eyes after every change. A flat rule collection hides that prioritization entirely.
+
+## What a deployable rule package owes its SOC
+
+Each rule in this collection ships as rule + tuning note + expected-volume estimate + test command (`Invoke-AtomicTest`-style execution or an explicit event-generator one-liner) + the evidence check that proves the pipeline is delivering the fields the rule reads. That last item is the one that makes the difference between a rule and a detection: run the generator, confirm the event lands with the right fields, confirm the rule fires, then -- and only then -- is the rule live. The package format is deliberately boring because boring survives; clever rules die in their first week.
 
 A rule is not finished when it detects the technique. It is finished when its noise profile is written down, its exclusions are argued for, and it can survive a year of your estate without someone quietly turning it off.
+
+---
+
+**Hasan Adibara** -- Pentest Team Lead (MTN Irancell), Red Team Operations, Web & Network Penetration Testing. PTES / OWASP / MITRE ATT&CK.
