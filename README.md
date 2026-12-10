@@ -98,6 +98,42 @@ Each rule in this collection ships as rule + tuning note + expected-volume estim
 
 A rule is not finished when it detects the technique. It is finished when its noise profile is written down, its exclusions are argued for, and it can survive a year of your estate without someone quietly turning it off.
 
+## The dialectic: the strongest defense is behavior-volume analytics over signature rules -- and it costs the one thing signatures never charge
+
+Behavior-volume analytics -- baselines over authentication patterns, process trees, network flows -- catches what signatures cannot: the tool with new strings, the technique with a new implementation. The charge is data and attention: baselines need clean telemetry history, and every analytic needs an analyst to tune it, while a signature deploys in minutes and is forgotten. Is the charge worth paying? The ledger says yes where it matters: the techniques that dominate real intrusions -- credential access, lateral movement -- are behavior-shaped, not string-shaped, and one well-tuned volume analytic outvalues a hundred string rules that the adversary's build system rotates past. The dialectic's honest edge: volume analytics fail open when telemetry fails, and telemetry failure is silent -- a broken log source looks exactly like a quiet estate. So the analytic estate needs its own health check, which is what the rule-health artifact is: a rule that audits rules, checking that the data behind every baseline still flows. Can an estate afford both layers? It cannot afford the alternative, which is coverage that exists only in the spreadsheet.
+
+## End-to-end trace: one rule from authoring to verified firing
+
+Follow the rule and the discipline at each step. (1) Authoring -- the rule is written against the measured estate: the field-check query runs first against production-shaped logs, returns the legitimate population (the service accounts whose RC4 etypes are business as usual), and the filter list is built from that output rather than guessed. (2) Review -- a second reviewer answers the contract questions: does the logsource resolve to a real source, do the field names exist, does the condition's logic match the title's claim; a rule that fails review never reaches the main branch. (4) Tuning -- staging exclusions become policy decisions with reason strings and owners, and every exclusion is a statement about what the estate will no longer see -- recorded, because that statement is the rule's real price. (5) Deployment -- the rule ships with its evidence package: query, baseline numbers, exclusions, owner, review date. (6) Verification -- an authorized purple test fires the technique; the rule detects under staging-like conditions and the validation date enters the ledger. (7) Life -- the health check runs monthly: still firing on schedule, source still flowing, exclusions still current; a rule that fails the check is fixed or retired, because an undead rule claims coverage it cannot deliver. Seven steps, and the one most teams skip is (3) -- the step that turns authoring opinions into measurements.
+
+## Actor tiers on the same weakness
+
+A script kiddie runs public tooling at defaults and trips every signature layer; their detection is the cheap part of the estate working as designed, and their fingerprints expire with their tools. An organized intrusion set rotates implementations -- new strings, native binaries, altered timing -- and defeats the signature layer while remaining visible to behavior-volume analytics; the analytics exist for exactly this tier. A state-tier adversary assumes your analytics exist and paces operations to stay inside baselines; the counter is not a cleverer analytic but the health discipline that keeps baselines honest, plus hunting autonomy that occasionally looks below threshold. The tier structure prices the investment: signatures for the first tier, analytics for the second, discipline for the third, in ascending order of cost and descending order of frequency.
+
+## Detection artifact: the rule-health audit
+
+```text
+# detection_artifact: rule-health audit (a rule about rules)
+# intent: keep the detection estate's coverage claims verifiable
+DATA:      rule inventory (repo) joined to SIEM firing history per rule
+CHECK-A:   enabled rule with zero firings in 90d and no documented
+           low-frequency rationale -> P3, review or retire
+CHECK-B:   rule whose logsource no longer produces events -> P2; the
+           coverage it claims does not exist right now
+CHECK-C:   rule with exclusion list unchanged >180d -> P3, re-validate
+           every exclusion against the current estate
+CHECK-D:   rules with no owner and no review date -> P3, assign or retire
+OUTPUT:    monthly one-pager: healthy / stale / undead counts, trended
+GATE:      the report goes to the detection guild, not a manager's inbox;
+           the audience is the people who can actually fix the rules
+```
+
+CHECK-B is the quiet killer: a broken log source means every rule on it is decorative, and nothing else in the pipeline notices.
+
+## What I would hunt next
+
+Two threads. First: exclusion debt measurement -- total exclusions per rule and per estate, trended over time, would quantify how much visibility has been traded away; most estates cannot answer what fraction of their events are excluded somewhere, and the answer would recalibrate the entire noise debate. Both are one-investigation projects with permanent returns.
+
 ---
 
 **Hasan Adibara** -- Pentest Team Lead (MTN Irancell), Red Team Operations, Web & Network Penetration Testing. PTES / OWASP / MITRE ATT&CK.
