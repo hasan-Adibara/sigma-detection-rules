@@ -4,6 +4,10 @@ The lifecycle plays out the same way every time: the rule fires fifty times a da
 
 This collection exists for that gap. The rules here ship with the three things production rules need and public ones never carry: observed noise sources, safe exclusions, and -- the category that gets people hurt -- exclusions that look safe but are not.
 
+## The mute spiral: a model for how rules die
+
+Before the mechanics, the model that explains the opening lifecycle and gives it a name: call it the mute spiral. A noisy rule does not get deleted on day one -- it decays through predictable stages, each one a small, locally-reasonable act. Stage one: the rule fires more than the shift can triage, so analysts start right-clicking to suppress individual alerts. Stage two: someone adds a global suppression for the noisiest source, and the rule's effective coverage quietly narrows. Stage three: the rule's alerts become so associated with known-benign context that the shift lead sets it to low severity, which moves it into a queue nobody reads. The spiral's engine is an arithmetic mismatch nobody prices: a rule that fires 50 times a day consumes, at five minutes of triage per alert, over four hours of analyst time per day -- roughly half a full-time analyst -- and no detection team can sustain that for any rule whose true-positive rate is near zero. The spiral also explains why the deletion in stage four is so hard to notice: each earlier stage degraded the rule's visibility gradually, so there is no single moment where coverage was lost, and the rule's own silence is the evidence used to justify its removal. The countermeasures are all pre-commitments that break the spiral at stage one: noise profiles written at deploy time (so the expected volume is a fact, not a surprise), alert budgets per rule (a rule exceeding its budget triggers a tuning ticket, not ad-hoc suppression), and suppression actions that require a written justification attached to the rule rather than a click in the console. Every section below is one of those pre-commitments made concrete.
+
 ## The rule format is a contract; most rules break it silently
 
 A Sigma rule states its logsource, its detection logic, and its field names. When any of the three is wrong for your environment, the rule produces zero matches and zero errors forever, which looks exactly like a quiet network. Here is a rule from this collection with the production-grade shape, including the tuning notes that make it deployable:
@@ -13,35 +17,22 @@ title: Kerberoasting Activity via RC4 Service Ticket Requests
 id: 502fecb4-4d7e-4a3e-91d4-b4a3d7f2e1c0
 status: stable
 logsource:
-```
-product: windows
-service: security
-```
+    product: windows
+    service: security
 detection:
-```
-selection:
-```
-EventID: 4769
-TicketEncryptionType: '0x17'
-```
-filter_admin:
-```
-ServiceName|startswith: 'krbtgt'
-TicketEncryptionType: '0x17'   # normal TGT-ish traffic pattern
-```
-filter_legacy:
-```
-ServiceName|endswith: '$'
-```
-condition: selection and not 1 of filter_*
-```
+    selection:
+        EventID: 4769
+        TicketEncryptionType: '0x17'
+    filter_admin:
+        ServiceName|startswith: 'krbtgt'
+        TicketEncryptionType: '0x17'
+    filter_legacy:
+        ServiceName|endswith: '$'
+    condition: selection and not 1 of filter_*
 falsepositives:
-```
-- legacy RC4 service accounts; enumerate before deploying
-- break-glass accounts with DES/RC4-only etypes
-```
+    - legacy RC4 service accounts; enumerate before deploying
+    - break-glass accounts with DES/RC4-only etypes
 level: medium
----
 # TUNING NOTE (field-observed):
 # - Do NOT filter by ServiceName in general. The RC4 etype in a TGS
 #   request is normal on estates with legacy service accounts; the
@@ -60,7 +51,7 @@ index=wineventlog EventCode=4769
 | top limit=20 ServiceName
 ```
 
-If that query returns the estate's legitimate RC4 service-account population, the rule's filter list gets built from it in the same session -- tuning against measured noise instead of assumed noise is the difference between a rule that deploys and a rule that dies in week one.
+If that query returns the estate's legitimate RC4 service-account population, the rule's filter list gets built from it in the same session -- tuning against measured noise instead of assumed noise is the difference between a rule that deploys and a rule that dies in week one. Run the noise arithmetic at deploy time too, because the expected firing rate decides the rule's whole future: a 10,000-user domain with 300 legacy RC4 service accounts generates a background of a few RC4 TGS requests per minute under normal operations, which is thousands per day -- so a rule matching etype alone must fire on volume-per-source (an analytic with an expected rate near zero) or it enters the mute spiral on day one with no chance of surviving the week.
 
 ## Exclusions are policy decisions about what you will not see
 
@@ -74,9 +65,13 @@ The most common defect in a Sigma rule is not logic -- it is logsource mapping. 
 
 Every rule here states its expected event IDs and field names against the actual channel, and the collection treats pipeline verification as part of rule delivery. A deployment story: a client onboarded forty rules from a public collection in a week and reported excellent quietness -- the conversion layer had mapped every `process_creation` category to a sourcetype whose events arrived without `CommandLine` extracted, so every rule was syntactically perfect and structurally dead. Detection is a chain -- log generation, collection, parsing, translation, rule -- and a defect at any link is indistinguishable from a quiet network. Nobody audits a rule that never fires; that is precisely why the ones that never fire need auditing most.
 
+## The operator decision path: forks in the tuning room
+
+Fork one, the day the rule fires too much: tune the rule now or suppress the source now? The tempting option is suppression -- one click, the queue clears, everyone gets back to work. Wrong turn, for the reason the mute spiral gives: suppression is tuning performed without documentation, and it narrows coverage in a direction nobody records. The professional version is the same five minutes with a written artifact: the suppression becomes a filter with a justification, the noise source gets named in the tuning note, and the rule's effective scope is still knowable in a year. Fork two, the false-positive fork: an exclusion that removes 90 percent of the noise is tempting, and wrong when the excluded class is also the technique's favorite delivery context. Fork three, the coverage fork that CISOs create: the request arrives to "enable the full Sigma collection" -- hundreds of rules, imported in an afternoon. The tempting option is to import and report the number. Wrong turn, twice: unvalidated rules enter the mute spiral immediately (each one either noisy or silent, nobody knows which), and the coverage claim built on the import count is paper coverage of the worst kind. The right sequence is a pilot batch -- ten rules, each with an evidence check and an expected-volume estimate, run for a month -- and then scale at the rate the tuning discipline can sustain. The throughput math is the honest constraint: a team that can properly validate and tune five rules a week can sustain 250 production rules a year, and a collection twenty times that size is not coverage, it is an unmaintained codebase with an alerting habit.
+
 ## PowerShell detection earns its noise budget selectively
 
-PowerShell detection has a bad reputation because early rules fired on everything, and the correction went too far -- many teams downscore the entire channel and lose the patterns with real signal. The rules here target scriptblock patterns (4104) with demonstrated intrusion value -- encoded payload scaffolds, `DownloadString`/`DownloadFile` patterns paired with script-host parents, AMSI tampering strings -- and deliberately skip the downscored noise, with the tuning notes saying which is which. Detection engineering is portfolio management under a finite alert budget, and rules that ignore their budget get disabled by someone else, on someone else's schedule, without your tuning notes attached.
+PowerShell detection has a bad reputation because early rules fired on everything, and the correction went too far -- many teams downscore the entire channel and lose the patterns with real signal. The rules here target scriptblock patterns (4104) with demonstrated intrusion value -- encoded payload scaffolds, `DownloadString`/`DownloadFile` patterns paired with script-host parents, AMSI tampering strings -- and deliberately skip the downscored noise, with the tuning notes saying which is which. Detection engineering is portfolio management under a finite alert budget, and rules that ignore their budget get disabled by someone else, on someone else's schedule, without your tuning notes attached. Price the budget explicitly, because it is smaller than everyone assumes: an analyst meaningfully triages perhaps 15 to 30 alerts in a shift, which is a budget of 60 to 120 alerts a day for the whole team -- every rule deployed competes for that budget, and a rule whose expected noise is 40 alerts a day has effectively spent a third of the SOC on itself.
 
 ## Persistence coverage ranked by intrusion reality, not by reference lists
 
@@ -92,6 +87,10 @@ The persistence rules here are ranked by how often a location appears in real in
 | DLL search-order hijack staging | low | medium | needs Sysmon EID 7 image-load context |
 
 The classic autorun keys dominate reference lists, while the techniques that actually recur are the boring ones -- tasks with odd triggers, WMI subscriptions, service image paths. Ranking by field frequency is a forcing function against reference-list bias, and it also dictates maintenance priority: high-frequency locations are the ones whose noise profiles shift when the estate shifts -- a new deployment mechanism, a new admin tool -- and they are the rules most likely to be quietly wrong after any change window. Low-frequency rules decay slowly and can wait for annual review; high-frequency rules need eyes after every change. A flat rule collection hides that prioritization entirely.
+
+## Failure modes: how rules and their pipelines fail
+
+Each link in the rule's life has a signature failure, and the wrong recovery cements the damage. The rule never fires, ever: the evidence check comes first -- run the event generator, confirm the event lands on the endpoint, then in the SIEM, then confirm the fields extract; the wrong recovery is assuming the technique is rare (true in most estates, but it must be proven, not assumed, because "rare" and "broken" are indistinguishable in the alert queue). The rule fires on everything: the wrong recovery is muting (stage one of the spiral); the right one is the measured-noise query -- pull the rule's match distribution by source and field for a week, and tune against the actual distribution rather than the first annoying alert. A rule fires correctly and then stops: environment drift -- a channel renamed, a field dropped by a parser update, an agent upgrade -- and the wrong recovery is re-enabling and moving on; the right one is an evidence re-check, because the rule's silence is data about the pipeline. An exclusion is added and the noise disappears along with a real detection two months later: nobody connected the two events, which is why every filter ships with the three-part justification and a review date -- the wrong recovery is treating the exclusion as permanent infrastructure. And the meta-failure that ends programs: the collection grows to hundreds of rules, nobody knows which are live, and the annual review turns into an archive purge that deletes working rules alongside dead ones. The recovery is unglamorous inventory hygiene: every rule carries its status (deployed, pilot, disabled-with-reason), its last evidence-check date, and its owner, because a detection program that cannot answer "which rules are actually watching us right now" does not have a coverage problem -- it has a bookkeeping problem that presents as one.
 
 ## What a deployable rule package owes its SOC
 
