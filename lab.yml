@@ -1,0 +1,36 @@
+# sigma-detection-rules -- reproducible lab (under 30 minutes)
+#
+# The POC (v5-poc/sigma-detection-rules-poc.py) is the rule validator: it
+# enforces the contract (required keys, logsource, condition-referenced
+# selections, supported modifiers, noise profile present) before a rule is
+# allowed to look like coverage. The lab runs it over a rules directory.
+#
+# Quick start:
+#   docker compose -f sigma-detection-rules-lab.yml run validate
+#
+# Add your own rules:
+#   1. Copy .yml rules into this directory (next to this file).
+#   2. docker compose -f sigma-detection-rules-lab.yml run validate \
+#        python /work/poc.py /data/rule1.yml /data/rule2.yml
+#
+# The companion evidence check the README describes belongs one step later:
+# fire the technique's event generator against a lab log source (for the
+# kerberoast rule: a synthetic 4769 with TicketEncryptionType 0x17) and confirm
+# the event lands, the fields extract, and the rule fires. A rule that passes
+# this validator but has no evidence check is still not deployed -- it is
+# merely well-formed.
+#
+# Optional SIEM-in-a-box if you want the full chain, not just the validator:
+#   replace the validate service with a sigma-cli + pySigma backend image and
+#   translate the same rules; expect channel-name mismatches, which is exactly
+#   the failure mode the validator's logsource check is rehearsing.
+
+services:
+  validate:
+    image: python:3.12-alpine
+    working_dir: /work
+    volumes:
+      - ../v5-poc/sigma-detection-rules-poc.py:/work/poc.py:ro
+      - .:/data:ro
+    network_mode: none
+    command: python /work/poc.py
