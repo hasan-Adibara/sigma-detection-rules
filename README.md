@@ -155,3 +155,14 @@ Each failure is one contract line, which is the point: a rule that fails here fa
 ---
 
 **Hasan Adibara** -- Pentest Team Lead (MTN Irancell), Red Team Operations, Web & Network Penetration Testing. PTES / OWASP / MITRE ATT&CK.
+
+## The senior layer
+
+### Where it breaks at scale
+Writing rules that fire in your lab is entry-level; the senior surface is *rule survival in production* — false-positive economics, version drift, and the rule that silently stopped matching because a product update renamed a field. At scale you are managing rules as code: CI-linted, version-controlled, with test events that pin each rule to the behavior it is supposed to catch, because an untested rule is a guess with a YAML extension.
+
+### The advanced variant
+Two capabilities past authorship: tuning against the client's own baseline (a rule's value is its signal-to-noise in *their* environment, and the tuning data comes from their logs, not the Sigma community's), and behavior-space design — writing rules that catch the technique's invariant rather than one tool's fingerprint, so the rule survives the adversary switching from Rubeus to Kekeo. The advanced validation is adversarial: run the emulation, confirm the rule fires, then run the evasion and see whether it still does.
+
+### The hand-off
+The evasion check is `detection-evasion-research`; the validation loop is `purple-team-exercises`; the hunt-side queries that catch what signatures cannot is `threat-hunting-queries`.
